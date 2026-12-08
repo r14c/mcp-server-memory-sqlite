@@ -17,7 +17,7 @@ Example:
 
 ```json
 {
-  "name": "Jaime_Villanueve",
+  "name": "Ignacio_Chicharra",
   "entityType": "person",
   "observations": ["Speaks fluent Spanish"]
 }
@@ -32,8 +32,8 @@ Example:
 
 ```json
 {
-  "from": "Jaime_Chicharra",
-  "to": "Anthropic",
+  "from": "Romana_dos_Santos",
+  "to": "Articulate",
   "relationType": "works_at"
 }
 ```
