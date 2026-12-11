@@ -56,6 +56,24 @@ Example:
 }
 ```
 
+Every observation row also carries `created_at` and `updated_at` (ISO-8601 UTC,
+stamped by the server; `updated_at` moves only when `update_observations`
+edits the row in place). Graph reads — `read_graph`, `search_nodes`,
+`open_nodes`, and the `knowledge-graph` resource — serialize each observation
+with those columns in front of the content:
+
+```text
+2026-11-29T01:28:11.924Z 2026-11-29T01:28:11.945Z Prefers morning meetings
+```
+
+The stored content is bare, and the write verbs store bare content too; a value
+copied out of a graph read still addresses the observation, because
+`update_observations.match` and `delete_observations.observations` accept the
+serialized form and match on the content behind it. A value as given is tried
+first, so text that itself begins with an ISO pair stays addressable literally.
+The web UI reads the same graph without the prefix, since there the content goes
+into an editable textarea.
+
 ## Storage
 
 The knowledge graph is stored in a local SQLite database using Node's built-in
@@ -140,8 +158,11 @@ and unverifiable.
       - `entityName` (string): Target entity
       - `observations` (string[]): Observations to remove
   - Returns `results`: per entity, the `deletedObservations` that actually
-    matched (`message` carries `deleted N of M requested`)
-  - Observation content is the primary key, so the match must be exact
+    matched (`message` carries `deleted N of M requested`), echoed as stored
+    (bare content, without the serialized timestamps)
+  - Observation content is the primary key, so the match must be exact; a
+    value copied out of a graph read is accepted as well and matched on the
+    content behind the `<created> <updated> ` prefix
 
 - **delete_relations**
   - Remove specific relations from the graph
@@ -159,7 +180,8 @@ and unverifiable.
   - Input: `updates` (array of objects)
     - Each object contains:
       - `entityName` (string): Entity holding the observation
-      - `match` (string): The exact current content to replace
+      - `match` (string): The exact current content to replace; the
+        `<created> <updated> ` prefix from a graph read is accepted and ignored
       - `replacement` (string): The new content
   - Returns `updatedObservations` per entity
   - The row is updated, not rewritten: `created_at` keeps the first-written
@@ -197,7 +219,8 @@ and unverifiable.
 
 `search_nodes` and `open_nodes` return `neighbors` (deduped, in rowid order);
 the list is empty when a result set is closed, and `read_graph` — which loads
-every entity — always returns `[]`.
+every entity — always returns `[]`. All three serialize observations with their
+timestamps (see [Observations](#observations)).
 
 ### Resources
 
@@ -205,7 +228,8 @@ every entity — always returns `[]`.
   - The full knowledge graph as a readable MCP Resource
   - MIME type: `application/json`
   - Returns the same shape as `read_graph` (entities, relations, and an empty
-    `neighbors` list)
+    `neighbors` list), with observations serialized as
+    `<created> <updated> <content>`
   - Mutation tools (`create_entities`, `create_relations`, `add_observations`,
     `update_observations`, `delete_entities`, `delete_observations`,
     `delete_relations`) emit `notifications/resources/updated` for this URI, so

@@ -105,6 +105,19 @@ through the triggers.
 
 ## Gotchas
 
+- Graph reads serialize an observation as `<created> <updated> <content>` from
+  the row's `created_at`/`updated_at` (ISO-8601 UTC; migration 002 backfills
+  rows that predate the columns, so they are never empty). `read_graph`,
+  `search_nodes`, `open_nodes` and the `knowledge-graph` resource ask for it via
+  `ReadOptions.observationTimestamps`; the web UI reads the same graph bare,
+  because there the content goes into an editable textarea. The stored content
+  never carries a prefix, and write results echo bare content.
+- `update_observations.match` and `delete_observations.observations` accept a
+  serialized observation: candidates are tried as given first, then with the
+  `<created> <updated> ` prefix stripped, so a value copied out of a graph read
+  addresses the row and text that itself begins with an ISO pair stays
+  addressable literally. `create_entities`/`add_observations` do not strip —
+  new content is stored verbatim.
 - `update_observations` is the only in-place mutation: it UPDATEs the
   observation row, so `created_at` survives and `updated_at` moves (elsewhere
   `updated_at` still equals `created_at`). It is addressed by exact content and

@@ -1071,6 +1071,118 @@ describe("KnowledgeGraphManager", () => {
     });
   });
 
+  describe("observation serialization", () => {
+    function observationRow(content: string): { created_at: string; updated_at: string } {
+      const db = new DatabaseSync(testFilePath, { readOnly: true });
+      const row = db
+        .prepare("SELECT created_at, updated_at FROM observations WHERE content = ?")
+        .get(content);
+      db.close();
+      return row as { created_at: string; updated_at: string };
+    }
+
+    it("prefixes each observation with its created_at and updated_at on a timestamped read", async () => {
+      await manager.createEntities([
+        { name: "Alice", entityType: "person", observations: ["works at Acme Corp"] },
+      ]);
+      const row = observationRow("works at Acme Corp");
+      const serialized = `${row.created_at} ${row.updated_at} works at Acme Corp`;
+
+      const reads = [
+        await manager.readGraph({ observationTimestamps: true }),
+        await manager.searchNodes("Acme", { observationTimestamps: true }),
+        await manager.openNodes(["Alice"], { observationTimestamps: true }),
+      ];
+
+      for (const graph of reads) {
+        expect(graph.entities[0].observations).toEqual([serialized]);
+      }
+    });
+
+    it("leaves the bare read untouched, so the web UI edits content and not provenance", async () => {
+      await manager.createEntities([
+        { name: "Alice", entityType: "person", observations: ["works at Acme Corp"] },
+      ]);
+
+      expect((await manager.readGraph()).entities[0].observations).toEqual(["works at Acme Corp"]);
+      expect((await manager.searchNodes("Acme")).entities[0].observations).toEqual([
+        "works at Acme Corp",
+      ]);
+      expect((await manager.openNodes(["Alice"])).entities[0].observations).toEqual([
+        "works at Acme Corp",
+      ]);
+    });
+
+    it("serializes the updated_at an in-place edit moved", async () => {
+      await manager.createEntities([
+        { name: "Alice", entityType: "person", observations: ["status: TODO"] },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await manager.updateObservations([
+        { entityName: "Alice", match: "status: TODO", replacement: "status: DONE" },
+      ]);
+      const row = observationRow("status: DONE");
+
+      const [serialized] = (await manager.openNodes(["Alice"], { observationTimestamps: true }))
+        .entities[0].observations;
+
+      expect(serialized).toBe(`${row.created_at} ${row.updated_at} status: DONE`);
+      expect(row.updated_at).not.toBe(row.created_at);
+    });
+
+    it("accepts a serialized observation as the update match", async () => {
+      await manager.createEntities([
+        { name: "Alice", entityType: "person", observations: ["status: TODO"] },
+      ]);
+      const [serialized] = (await manager.openNodes(["Alice"], { observationTimestamps: true }))
+        .entities[0].observations;
+
+      const results = await manager.updateObservations([
+        { entityName: "Alice", match: serialized, replacement: "status: DONE" },
+      ]);
+
+      expect(results).toEqual([{ entityName: "Alice", updatedObservations: ["status: DONE"] }]);
+      expect((await manager.readGraph()).entities[0].observations).toEqual(["status: DONE"]);
+    });
+
+    it("accepts a serialized observation as the delete match and reports the stored content", async () => {
+      await manager.createEntities([
+        {
+          name: "Alice",
+          entityType: "person",
+          observations: ["works at Acme Corp", "likes coffee"],
+        },
+      ]);
+      const [serialized] = (await manager.openNodes(["Alice"], { observationTimestamps: true }))
+        .entities[0].observations;
+
+      const results = await manager.deleteObservations([
+        { entityName: "Alice", observations: [serialized] },
+      ]);
+
+      expect(results).toEqual([
+        { entityName: "Alice", deletedObservations: ["works at Acme Corp"] },
+      ]);
+      expect((await manager.readGraph()).entities[0].observations).toEqual(["likes coffee"]);
+    });
+
+    it("matches stored text that already begins with two ISO timestamps literally", async () => {
+      // The value as given is tried before its prefix-stripped form, so text
+      // that looks like a serialized observation is still addressable.
+      const literal = "2026-01-01T00:00:00.000Z 2026-01-01T00:00:00.000Z pasted verbatim";
+      await manager.createEntities([
+        { name: "Alice", entityType: "person", observations: ["pasted verbatim", literal] },
+      ]);
+
+      const results = await manager.deleteObservations([
+        { entityName: "Alice", observations: [literal] },
+      ]);
+
+      expect(results).toEqual([{ entityName: "Alice", deletedObservations: [literal] }]);
+      expect((await manager.readGraph()).entities[0].observations).toEqual(["pasted verbatim"]);
+    });
+  });
+
   describe("data integrity", () => {
     it("rejects relations with a non-existent endpoint", async () => {
       await manager.createEntities([{ name: "Alice", entityType: "person", observations: [] }]);

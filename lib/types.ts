@@ -21,6 +21,16 @@ export interface Provenance {
   session?: string;
 }
 
+// How a graph read serializes each observation. With observationTimestamps the
+// stored content is prefixed with the row's created_at and updated_at columns
+// (`<created> <updated> <content>`, ISO-8601 UTC); without it, the bare content
+// the write verbs match on comes back. Graph reads over MCP ask for the prefix
+// so a caller can see how fresh a fact is; the web UI reads it bare, because
+// there the content goes straight into an editable textarea.
+export interface ReadOptions {
+  observationTimestamps?: boolean;
+}
+
 export interface KnowledgeGraph {
   entities: Entity[];
   relations: Relation[];
