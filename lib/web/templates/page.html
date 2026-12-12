@@ -10,7 +10,13 @@
   <body class="app" hx-target="#node" hx-swap="innerHTML">
     <header class="app__header">
       <h1 class="app__title">memory kg</h1>
-      <form class="controls" hx-get="/search" hx-target="#index" hx-swap="innerHTML" hx-trigger="submit, keyup changed delay:300ms">
+      <form
+        class="controls"
+        hx-get="/search"
+        hx-target="#index"
+        hx-swap="innerHTML"
+        hx-trigger="submit, keyup changed delay:300ms"
+      >
         <input class="field" type="search" name="q" placeholder="search" autocomplete="off" />
       </form>
       <form class="controls" hx-post="/entities">
@@ -20,7 +26,14 @@
       </form>
     </header>
     <div class="app__layout">
-      <nav id="index" class="app__pane" hx-get="/entities" hx-trigger="load, graph-changed from:body" hx-target="this" hx-swap="innerHTML"></nav>
+      <nav
+        id="index"
+        class="app__pane"
+        hx-get="/entities"
+        hx-trigger="load, graph-changed from:body"
+        hx-target="this"
+        hx-swap="innerHTML"
+      ></nav>
       <main id="node" class="app__pane" hx-on::after-swap="this.scrollTop = 0">
         <p class="empty-state">Select an entity or search to begin.</p>
       </main>
