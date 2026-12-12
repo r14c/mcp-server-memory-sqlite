@@ -223,9 +223,11 @@ describe("web app", () => {
 
     const html = await (await get(`/entity?name=Alice`)).text();
     // The textarea carries the class hook; what matters is that it holds the
-    // observation text rather than rendering a separate static copy.
-    expect(html).toMatch(/<textarea[^>]*name="replacement"[^>]*>works at &lt;Acme&gt;<\/textarea>/);
-    expect(html).toMatch(/<textarea[^>]*name="replacement"[^>]*>second fact<\/textarea>/);
+    // observation text rather than rendering a separate static copy. HTML drops
+    // one newline directly after the start tag, so the formatter's line break
+    // leaves the parsed value alone; allow at most that one.
+    expect(html).toMatch(/<textarea[^>]*name="replacement"[^>]*>\n?works at &lt;Acme&gt;<\/textarea>/);
+    expect(html).toMatch(/<textarea[^>]*name="replacement"[^>]*>\n?second fact<\/textarea>/);
     // The text is the box, not a static copy next to it.
     expect(html).not.toContain("<span>works at");
   });
@@ -342,8 +344,8 @@ describe("web app", () => {
     expect(deleted.status).toBe(200);
 
     const html = await deleted.text();
-    expect(html).toContain('<h2 class="entity__title">Team');
-    expect(html).not.toContain('<h2 class="entity__title">Alice');
+    expect(html).toMatch(/<h2 class="entity__title">\s*Team/);
+    expect(html).not.toMatch(/<h2 class="entity__title">\s*Alice/);
     expect((await manager.readGraph()).relations).toEqual([]);
   });
 

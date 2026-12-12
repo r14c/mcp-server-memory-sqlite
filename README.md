@@ -86,8 +86,9 @@ on first start.
 
 this MCP server is designed as a drop-in replacement for
 [mcp-server-memory](https://www.npmjs.com/package/@modelcontextprotocol/server-memory).
-we do slightly bend some tools semantric so we can use a stricter schema than
-the jsonl file, but our intention is to match the upstream tool call signatures.
+we do slightly bend some of the tool's semantics so we can use a stricter
+schema than the jsonl file, but our intention is to match the upstream tool call
+signatures.
 
 A caller written against upstream keeps working: upstream's nine tools keep
 their names, inputs, and the response fields they read. On top of that we add

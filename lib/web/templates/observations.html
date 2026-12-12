@@ -3,11 +3,12 @@
 <p class="empty-state">No observations yet.</p>
 <% } else { %>
 <ul class="observations__items">
-<% it.entity.observations.forEach((observation) => { %><%~ include("./observation", { entityName: it.entity.name, observation }) %><% }) %>
+  <% it.entity.observations.forEach((observation) => { %><%~ include("./observation", { entityName:
+  it.entity.name, observation }) %><% }) %>
 </ul>
 <% } %>
 <form class="controls" hx-post="/observations">
-  <input type="hidden" name="entityName" value="<%= it.entity.name %>">
+  <input type="hidden" name="entityName" value="<%= it.entity.name %>" />
   <input class="field" name="content" placeholder="new observation" autocomplete="off" />
   <button class="button" type="submit">add</button>
 </form>

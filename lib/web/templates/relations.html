@@ -3,20 +3,29 @@
 <p class="empty-state">No relations yet.</p>
 <% } else { %>
 <ul class="relations__items">
-<% it.relations.forEach((relation) => { %><%~ include("./relation", { relation, view: it.entityName }) %><% }) %>
+  <% it.relations.forEach((relation) => { %><%~ include("./relation", { relation, view:
+  it.entityName }) %><% }) %>
 </ul>
 <% } %>
 <form class="controls" hx-post="/relations">
-  <input type="hidden" name="from" value="<%= it.entityName %>">
+  <input type="hidden" name="from" value="<%= it.entityName %>" />
   <input class="field" name="to" list="entity-names" placeholder="to" autocomplete="off" />
-  <input class="field" name="relationType" list="relation-types" placeholder="relation type" autocomplete="off" />
+  <input
+    class="field"
+    name="relationType"
+    list="relation-types"
+    placeholder="relation type"
+    autocomplete="off"
+  />
   <button class="button" type="submit">add</button>
   <datalist id="entity-names">
-<% it.entityNames.forEach((name) => { %><option value="<%= name %>"></option>
-<% }) %>
+    <% it.entityNames.forEach((name) => { %>
+    <option value="<%= name %>"></option>
+    <% }) %>
   </datalist>
   <datalist id="relation-types">
-<% it.relationTypes.forEach((relationType) => { %><option value="<%= relationType.type %>"><%= relationType.hint %></option>
-<% }) %>
+    <% it.relationTypes.forEach((relationType) => { %>
+    <option value="<%= relationType.type %>"><%= relationType.hint %></option>
+    <% }) %>
   </datalist>
 </form>
