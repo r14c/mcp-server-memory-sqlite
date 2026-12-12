@@ -14,7 +14,8 @@
     "mcp-server-memory-web": "dist/web.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "skills"
   ],
   "type": "module",
   "scripts": {

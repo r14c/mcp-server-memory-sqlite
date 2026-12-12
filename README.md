@@ -1,7 +1,9 @@
 # Knowledge Graph Memory Server
 
-A basic implementation of persistent memory using a local knowledge graph. This
-lets AI assistants remember information about the user across chats.
+A basic implementation of persistent memory using a local knowledge graph:
+entities, typed relations and observations in one SQLite file, so what an
+assistant learns in one session — a decision, a gotcha, where something lives —
+is there in the next.
 
 ## Core Concepts
 
@@ -416,45 +418,27 @@ On Windows, use:
 }
 ```
 
-### System Prompt
+### Agent skill
 
-The prompt for utilizing memory depends on the use case. Changing the prompt
-will help the model determine the frequency and types of memories created.
+`skills/memory/SKILL.md`, shipped in the package, is a short skill for the
+model on the other end: look a
+fact up before writing it, what belongs in an observation, why
+`update_observations` matches by exact content, and which relation types are
+closed automatically. Copy that directory wherever your client discovers skills
+(a `skills/` directory beside its config, `.claude/skills`, or whatever your
+harness reads) — no client picks it up on its own.
 
-Here is an example prompt for chat personalization. You can use this prompt as a
-system prompt for your AI assistant.
-
-```
-Follow these steps for each interaction:
-
-1. User Identification:
-   - You should assume that you are interacting with default_user
-   - If you have not identified default_user, proactively try to do so.
-
-2. Memory Retrieval:
-   - Always begin your chat by saying only "Remembering..." and retrieve all relevant information from your knowledge graph
-   - Always refer to your knowledge graph as your "memory"
-
-3. Memory
-   - While conversing with the user, be attentive to any new information that falls into these categories:
-     a) Basic Identity (age, gender, location, job title, education level, etc.)
-     b) Behaviors (interests, habits, etc.)
-     c) Preferences (communication style, preferred language, etc.)
-     d) Goals (goals, targets, aspirations, etc.)
-     e) Relationships (personal and professional relationships up to 3 degrees of separation)
-
-4. Memory Update:
-   - If any new information was gathered during the interaction, update your memory as follows:
-     a) Create entities for recurring organizations, people, and significant events
-     b) Connect them to the current entities using relations
-     c) Store facts about them as observations
-```
+If what you want is upstream's personalization prompt instead — the one that
+tracks a `default_user`'s identity and preferences across chats — it lives in
+[upstream's README](https://github.com/modelcontextprotocol/servers/tree/main/src/memory).
+It knows nothing about this fork, and it opens by reading the whole graph, which
+the note on large results above argues against.
 
 ## Building
 
-The server uses Node's built-in `node:sqlite` module, which requires Node.js
-
-> = 24.
+The server uses Node's built-in `node:sqlite` module, and `import.meta.main`
+gates its entry point, so it needs Node.js 24.2 or newer (`engines` in
+`package.json`).
 
 Docker:
 
@@ -472,7 +456,6 @@ and migrations are used.
 
 ## License
 
-This MCP server is licensed under the MIT License. This means you are free to
-use, modify, and distribute the software, subject to the terms and conditions of
-the MIT License. For more details, please see the LICENSE file in the project
-repository.
+New code here is Apache-2.0 and documentation is CC-BY-4.0; contributions from
+before the project's relicensing stay under the MIT License they were offered
+under. `LICENSE` carries the transition text.

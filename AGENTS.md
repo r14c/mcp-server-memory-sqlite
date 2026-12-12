@@ -93,6 +93,9 @@ through the triggers.
   It drives the same `KnowledgeGraphManager` the MCP tools do: no SQL, no
   schema, no types of its own. `web.ts` (root) is its bin,
   `mcp-server-memory-web`.
+- `skills/memory/SKILL.md` — the starter skill shipped in the npm tarball
+  (`files`). It teaches the _server's_ semantics only; the operator's own
+  workflow skills live in home-manager and cite it by name.
 
 ## Commands
 
