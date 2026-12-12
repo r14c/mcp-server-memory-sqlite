@@ -314,7 +314,7 @@ Add this to your `mcp.json`:
   "mcpServers": {
     "memory": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-memory"]
+      "args": ["-y", "mcp-server-memory-sqlite"]
     }
   }
 }
@@ -327,7 +327,7 @@ On Windows, use `cmd /c` to launch `npx`:
   "mcpServers": {
     "memory": {
       "command": "cmd",
-      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-memory"]
+      "args": ["/c", "npx", "-y", "mcp-server-memory-sqlite"]
     }
   }
 }
@@ -342,7 +342,7 @@ The server can be configured using the following environment variables:
   "mcpServers": {
     "memory": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-memory"],
+      "args": ["-y", "mcp-server-memory-sqlite"],
       "env": {
         "MEMORY_FILE_PATH": "/path/to/custom/memory.db"
       }
@@ -358,7 +358,7 @@ On Windows, use:
   "mcpServers": {
     "memory": {
       "command": "cmd",
-      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-memory"],
+      "args": ["/c", "npx", "-y", "mcp-server-memory-sqlite"],
       "env": {
         "MEMORY_FILE_PATH": "/path/to/custom/memory.db"
       }
@@ -430,7 +430,7 @@ allow you to share the configuration with others.
   "servers": {
     "memory": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-memory"]
+      "args": ["-y", "mcp-server-memory-sqlite"]
     }
   }
 }
@@ -443,7 +443,7 @@ On Windows, use:
   "servers": {
     "memory": {
       "command": "cmd",
-      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-memory"]
+      "args": ["/c", "npx", "-y", "mcp-server-memory-sqlite"]
     }
   }
 }
