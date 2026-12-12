@@ -66,6 +66,16 @@ describe("web app", () => {
     });
   }
 
+  // The templates are formatted by oxfmt, which reflows markup: an attribute
+  // list or a text node can break across lines. Read an edit box the way the
+  // parser does — one LF directly after the `<textarea>` start tag is dropped —
+  // so the assertion pins the value rather than the formatter's line breaks.
+  function textareaValues(html: string): string[] {
+    return [...html.matchAll(/<textarea[^>]*>([\s\S]*?)<\/textarea>/g)].map((match) =>
+      match[1].replace(/^\n/, ""),
+    );
+  }
+
   it("serves the page shell with the index, the node target and the htmx asset", async () => {
     const response = await get("/");
     expect(response.status).toBe(200);
@@ -222,12 +232,9 @@ describe("web app", () => {
     ]);
 
     const html = await (await get(`/entity?name=Alice`)).text();
-    // The textarea carries the class hook; what matters is that it holds the
-    // observation text rather than rendering a separate static copy. HTML drops
-    // one newline directly after the start tag, so the formatter's line break
-    // leaves the parsed value alone; allow at most that one.
-    expect(html).toMatch(/<textarea[^>]*name="replacement"[^>]*>\n?works at &lt;Acme&gt;<\/textarea>/);
-    expect(html).toMatch(/<textarea[^>]*name="replacement"[^>]*>\n?second fact<\/textarea>/);
+    // What matters is that each box holds the observation text rather than
+    // rendering a separate static copy.
+    expect(textareaValues(html)).toEqual(["works at &lt;Acme&gt;", "second fact"]);
     // The text is the box, not a static copy next to it.
     expect(html).not.toContain("<span>works at");
   });
