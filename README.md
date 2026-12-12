@@ -56,6 +56,43 @@ Example:
 }
 ```
 
+Every observation row also carries `created_at` and `updated_at` (ISO-8601 UTC,
+stamped by the server; `updated_at` moves only when `update_observations`
+edits the row in place). Graph reads — `read_graph`, `search_nodes`,
+`open_nodes`, and the `knowledge-graph` resource — put those columns in a YAML
+frontmatter block in front of the content:
+
+```text
+---
+created: 2026-11-29T01:28:11.924Z
+updated: 2026-11-29T01:28:11.945Z
+---
+Prefers morning meetings
+```
+
+The content after the second `---` is the stored observation, byte for byte: it
+is never escaped, so multi-line observations (and ones that contain `---` or a
+`created:` line of their own) need no quoting. The block is a header, not a
+parser contract: it is exactly three lines of fixed shape, so a reader can clip
+it positionally without reasoning about the content.
+
+The block is metadata the server owns — the timestamps are stamped on write and
+never come from a caller — so the write verbs drop it. `create_entities`,
+`add_observations` and the `replacement` of `update_observations` all strip a
+leading block and store the body, and they echo the body back, so handing a
+serialized observation straight back to the server is safe: the block is
+re-recognized and discarded rather than persisted. The block is matched by shape
+(`---`, `created:`, `updated:`, `---`) and not by its values, so an edited copy
+works too; frontmatter with any other keys is the caller's content and is kept.
+
+A value copied out of a graph read also addresses the observation for
+`update_observations.match` and `delete_observations.observations`, which accept
+the serialized form and match on the content behind the block. A value as given
+is tried first, so a row whose content itself begins with such a block (written
+before the verbs dropped one) stays addressable literally. The web UI reads the
+same graph without the block, since there the content goes into an editable
+textarea.
+
 ## Storage
 
 The knowledge graph is stored in a local SQLite database using Node's built-in
@@ -106,7 +143,9 @@ and unverifiable.
     - Each object contains:
       - `name` (string): Entity identifier
       - `entityType` (string): Type classification
-      - `observations` (string[]): Associated observations
+      - `observations` (string[]): Associated observations; a leading
+        frontmatter block is dropped and the body stored (see
+        [Observations](#observations))
   - Ignores entities with existing names
 
 - **create_relations**
@@ -123,8 +162,9 @@ and unverifiable.
   - Input: `observations` (array of objects)
     - Each object contains:
       - `entityName` (string): Target entity
-      - `contents` (string[]): New observations to add
-  - Returns added observations per entity
+      - `contents` (string[]): New observations to add; a leading frontmatter
+        block is dropped and the body stored
+  - Returns added observations per entity, echoed as stored
   - Fails if entity doesn't exist
 
 - **delete_entities**
@@ -141,8 +181,11 @@ and unverifiable.
       - `entityName` (string): Target entity
       - `observations` (string[]): Observations to remove
   - Returns `results`: per entity, the `deletedObservations` that actually
-    matched (`message` carries `deleted N of M requested`)
-  - Observation content is the primary key, so the match must be exact
+    matched (`message` carries `deleted N of M requested`), echoed as stored
+    (the body, without the frontmatter block)
+  - Observation content is the primary key, so the match must be exact; a
+    value copied out of a graph read is accepted as well and matched on the
+    content behind the frontmatter block
 
 - **delete_relations**
   - Remove specific relations from the graph
@@ -160,9 +203,11 @@ and unverifiable.
   - Input: `updates` (array of objects)
     - Each object contains:
       - `entityName` (string): Entity holding the observation
-      - `match` (string): The exact current content to replace
-      - `replacement` (string): The new content
-  - Returns `updatedObservations` per entity
+      - `match` (string): The exact current content to replace; the
+        frontmatter block from a graph read is accepted and ignored
+      - `replacement` (string): The new content; a leading frontmatter block is
+        dropped and the body stored
+  - Returns `updatedObservations` per entity, echoed as stored
   - The row is updated, not rewritten: `created_at` keeps the first-written
     time and `updated_at` records the edit; the search index follows
   - Fails the whole batch (no partial application) if a `match` is absent, if
@@ -198,7 +243,8 @@ and unverifiable.
 
 `search_nodes` and `open_nodes` return `neighbors` (deduped, in rowid order);
 the list is empty when a result set is closed, and `read_graph` — which loads
-every entity — always returns `[]`.
+every entity — always returns `[]`. All three serialize observations with their
+timestamps (see [Observations](#observations)).
 
 ### Resources
 
@@ -206,7 +252,8 @@ every entity — always returns `[]`.
   - The full knowledge graph as a readable MCP Resource
   - MIME type: `application/json`
   - Returns the same shape as `read_graph` (entities, relations, and an empty
-    `neighbors` list)
+    `neighbors` list), with observations behind a YAML frontmatter block
+    carrying `created` and `updated`
   - Mutation tools (`create_entities`, `create_relations`, `add_observations`,
     `update_observations`, `delete_entities`, `delete_observations`,
     `delete_relations`) emit `notifications/resources/updated` for this URI, so

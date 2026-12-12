@@ -105,6 +105,27 @@ through the triggers.
 
 ## Gotchas
 
+- Graph reads put a YAML frontmatter block in front of an observation's stored
+  content: `---`, `created: <ISO>`, `updated: <ISO>`, `---`, then the content
+  verbatim. The timestamps come from the row's
+  `created_at`/`updated_at` (ISO-8601 UTC; migration 002 backfills rows that
+  predate the columns, so they are never empty). `read_graph`, `search_nodes`,
+  `open_nodes` and the `knowledge-graph` resource ask for it via
+  `ReadOptions.observationTimestamps`; the web UI reads the same graph bare,
+  because there the content goes into an editable textarea. The stored content
+  never carries a header, and it is never escaped, so multi-line observations
+  and ones containing `---` need no quoting.
+- The block is ours, not the caller's: the timestamps are stamped on write. So
+  every write verb drops a leading block — `create_entities`,
+  `add_observations`, and `update_observations.replacement` — and echoes the
+  body it stored, which makes handing a serialized observation straight back
+  safe. The shape matched is `---`/`created:`/`updated:`/`---` with any values
+  and LF or CRLF line ends, so an edited copy is dropped too; frontmatter with
+  other keys is the caller's content and is kept.
+- `update_observations.match` and `delete_observations.observations` also accept
+  a serialized observation: candidates are tried as given first, then with the
+  block stripped, so a row whose content itself begins with such a block
+  (written before the verbs dropped one) stays addressable literally.
 - `update_observations` is the only in-place mutation: it UPDATEs the
   observation row, so `created_at` survives and `updated_at` moves (elsewhere
   `updated_at` still equals `created_at`). It is addressed by exact content and

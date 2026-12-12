@@ -22,6 +22,7 @@ export type {
   Entity,
   KnowledgeGraph,
   Provenance,
+  ReadOptions,
   Relation,
   UpdateObservationsResult,
 } from "./lib/types.js";

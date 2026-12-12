@@ -21,6 +21,18 @@ export interface Provenance {
   session?: string;
 }
 
+// How a graph read serializes each observation. With observationTimestamps the
+// stored content is preceded by a YAML frontmatter block carrying the row's
+// `created` and `updated` timestamps (`---\ncreated: …\nupdated: …\n---\n`);
+// without it, the bare content the write verbs match on comes back. Graph reads
+// over MCP ask for the block so a caller can see how fresh a fact is; the web UI
+// reads it bare, because there the content goes straight into an editable
+// textarea. Writes drop a leading block, since the timestamps are stamped here
+// and never come from a caller.
+export interface ReadOptions {
+  observationTimestamps?: boolean;
+}
+
 export interface KnowledgeGraph {
   entities: Entity[];
   relations: Relation[];

@@ -9,6 +9,7 @@ import type {
   Entity,
   KnowledgeGraph,
   Provenance,
+  ReadOptions,
   Relation,
   UpdateObservationsResult,
 } from "./types.js";
@@ -22,6 +23,58 @@ const SQLITE_CONSTRAINT = 19;
 function isConstraintViolation(error: unknown): boolean {
   const errcode = (error as { errcode?: unknown } | null)?.errcode;
   return typeof errcode === "number" && (errcode & 0xff) === SQLITE_CONSTRAINT;
+}
+
+// A graph read serializes an observation as a YAML frontmatter block in front
+// of the content:
+//
+//   ---
+//   created: 2026-12-12T00:04:34.182Z
+//   updated: 2026-12-12T00:04:34.182Z
+//   ---
+//   <content>
+//
+// Both timestamps are ISO-8601 UTC (migration 002 backfills rows that predate
+// them, so they are never empty). A reader can therefore tell a stale fact from
+// a fresh one without a second lookup.
+//
+// The block is metadata this server owns — the timestamps are stamped on write
+// and never come from a caller — so the write verbs drop a leading block rather
+// than persist it, and the body is what goes into the row. It is recognized by
+// shape (our two keys, in order) and not by its values, so a client may hand
+// back the block it read, or an edited copy of it, and still get its body
+// stored. The stored content itself carries no header, which is what the web UI
+// edits and the write verbs address.
+const FRONTMATTER_BLOCK = new RegExp(
+  String.raw`^---\r?\n(?:created: [^\n]*\r?\n)(?:updated: [^\n]*\r?\n)---\r?\n`,
+);
+
+// The observation columns a graph read needs: the content plus the frontmatter
+// block serializeObservation puts in front of it.
+type ObservationRow = {
+  entityName: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+};
+
+function serializeObservation(row: ObservationRow): string {
+  return `---\ncreated: ${row.created_at}\nupdated: ${row.updated_at}\n---\n${row.content}`;
+}
+
+// The inverse of serializeObservation, applied wherever content is written.
+function stripFrontmatter(content: string): string {
+  return content.replace(FRONTMATTER_BLOCK, "");
+}
+
+// The write verbs match on exact content, but a match copied out of a graph
+// read carries the frontmatter block. Candidates are ordered so the value as
+// given is tried first: a row whose content itself begins with such a block
+// (written before the verbs dropped one) stays addressable, and only a value
+// that matches nothing is retried with the block removed.
+function contentCandidates(value: string): string[] {
+  const stripped = stripFrontmatter(value);
+  return stripped === value ? [value] : [value, stripped];
 }
 
 // The KnowledgeGraphManager contains all operations to interact with the
@@ -252,7 +305,7 @@ export class KnowledgeGraphManager {
     }
   }
 
-  private loadEntities(names?: string[]): Entity[] {
+  private loadEntities(names?: string[], observationTimestamps = false): Entity[] {
     const list = names ?? [];
     if (names !== undefined && list.length === 0) return [];
     const whereClause = list.length > 0 ? ` WHERE name IN (${list.map(() => "?").join(",")})` : "";
@@ -263,13 +316,15 @@ export class KnowledgeGraphManager {
     const observationWhere =
       list.length > 0 ? ` WHERE entityName IN (${list.map(() => "?").join(",")})` : "";
     const observationRows = this.db
-      .prepare(`SELECT entityName, content FROM observations${observationWhere} ORDER BY rowid`)
-      .all(...list) as { entityName: string; content: string }[];
+      .prepare(
+        `SELECT entityName, content, created_at, updated_at FROM observations${observationWhere} ORDER BY rowid`,
+      )
+      .all(...list) as ObservationRow[];
 
     const observationsByEntity = new Map<string, string[]>();
     for (const row of observationRows) {
       const observations = observationsByEntity.get(row.entityName) ?? [];
-      observations.push(row.content);
+      observations.push(observationTimestamps ? serializeObservation(row) : row.content);
       observationsByEntity.set(row.entityName, observations);
     }
 
@@ -298,11 +353,11 @@ export class KnowledgeGraphManager {
     }));
   }
 
-  private graphForEntityNames(names: string[]): KnowledgeGraph {
+  private graphForEntityNames(names: string[], observationTimestamps = false): KnowledgeGraph {
     if (names.length === 0) {
       return { entities: [], relations: [], neighbors: [] };
     }
-    const entities = this.loadEntities(names);
+    const entities = this.loadEntities(names, observationTimestamps);
     const relations = this.loadRelations(names);
     // Far endpoints of those relations: nodes the caller would otherwise have
     // to ask for by name. Only names missing from the result set count — an
@@ -314,7 +369,11 @@ export class KnowledgeGraphManager {
         if (!known.has(endpoint)) frontier.add(endpoint);
       }
     }
-    return { entities, relations, neighbors: this.loadEntities([...frontier]) };
+    return {
+      entities,
+      relations,
+      neighbors: this.loadEntities([...frontier], observationTimestamps),
+    };
   }
 
   async createEntities(entities: Entity[], provenance?: Provenance): Promise<Entity[]> {
@@ -334,9 +393,21 @@ export class KnowledgeGraphManager {
           insertEntity.run(entity.name, entity.entityType, now, now, source, session).changes > 0
         ) {
           for (const observation of entity.observations) {
-            insertObservation.run(entity.name, observation, now, now, source, session);
+            insertObservation.run(
+              entity.name,
+              stripFrontmatter(observation),
+              now,
+              now,
+              source,
+              session,
+            );
           }
-          newEntities.push(entity);
+          // Echo what was stored, so a caller that passed a serialized
+          // observation sees the body that landed.
+          newEntities.push({
+            ...entity,
+            observations: entity.observations.map(stripFrontmatter),
+          });
         }
       }
       return newEntities;
@@ -397,8 +468,9 @@ export class KnowledgeGraphManager {
         const now = this.now();
         const addedObservations: string[] = [];
         for (const content of o.contents) {
-          if (insertObservation.run(entityName, content, now, now, source, session).changes > 0) {
-            addedObservations.push(content);
+          const body = stripFrontmatter(content);
+          if (insertObservation.run(entityName, body, now, now, source, session).changes > 0) {
+            addedObservations.push(body);
           }
         }
         return { entityName, addedObservations };
@@ -417,6 +489,9 @@ export class KnowledgeGraphManager {
   async updateObservations(
     updates: { entityName: string; match: string; replacement: string }[],
   ): Promise<UpdateObservationsResult[]> {
+    const findObservation = this.db.prepare(
+      "SELECT content FROM observations WHERE entityName = ? AND content = ?",
+    );
     const updateObservation = this.db.prepare(
       "UPDATE observations SET content = ?, updated_at = ? WHERE entityName = ? AND content = ?",
     );
@@ -426,23 +501,28 @@ export class KnowledgeGraphManager {
         if (entityName === undefined) {
           throw new Error(`Entity with name ${update.entityName} not found`);
         }
+        // The match is resolved to stored content through contentCandidates: a
+        // value copied out of a graph read carries the frontmatter block, which
+        // is not part of what is stored.
+        const match = contentCandidates(update.match).find(
+          (candidate) => findObservation.get(entityName, candidate) !== undefined,
+        );
+        if (match === undefined) {
+          throw new Error(`Observation not found on ${entityName}: ${update.match}`);
+        }
+        // A serialized observation handed in as the new text persists as its
+        // body, like every other write.
+        const replacement = stripFrontmatter(update.replacement);
         // Replacing text with itself is not an edit: the UPDATE would match,
         // report changes=1, and bump updated_at for content that never changed.
         // It is also the one collision the UPDATE cannot detect, since it
         // targets the row it is replacing.
-        if (update.replacement === update.match) {
-          throw new Error(
-            `Observation on ${entityName} already has that content: ${update.replacement}`,
-          );
+        if (replacement === match) {
+          throw new Error(`Observation on ${entityName} already has that content: ${replacement}`);
         }
         let changes: number | bigint;
         try {
-          changes = updateObservation.run(
-            update.replacement,
-            this.now(),
-            entityName,
-            update.match,
-          ).changes;
+          changes = updateObservation.run(replacement, this.now(), entityName, match).changes;
         } catch (error) {
           // A constraint violation here can only be the replacement colliding
           // with an existing observation: content is half the primary key, and
@@ -450,14 +530,14 @@ export class KnowledgeGraphManager {
           // future schema problem) keeps its own error instead of being
           // relabeled as a collision.
           if (!isConstraintViolation(error)) throw error;
-          throw new Error(`Observation already exists on ${entityName}: ${update.replacement}`, {
+          throw new Error(`Observation already exists on ${entityName}: ${replacement}`, {
             cause: error,
           });
         }
         if (changes === 0) {
           throw new Error(`Observation not found on ${entityName}: ${update.match}`);
         }
-        return { entityName, updatedObservations: [update.replacement] };
+        return { entityName, updatedObservations: [replacement] };
       });
     });
   }
@@ -490,7 +570,12 @@ export class KnowledgeGraphManager {
     // what the result should echo back, and the requested name may not exist at
     // all — an unknown entity still reports which of its observations matched
     // nothing, so the caller's request is echoed verbatim. Content is the other
-    // half of the primary key, so the match is exact rather than fuzzy.
+    // half of the primary key, so the match is exact rather than fuzzy; the
+    // requested value is resolved through contentCandidates first, since a
+    // value copied out of a graph read carries the serialized timestamps.
+    const findObservation = this.db.prepare(
+      "SELECT content FROM observations WHERE entityName = ? AND content = ?",
+    );
     const deleteObservation = this.db.prepare(
       "DELETE FROM observations WHERE entityName = ? AND content = ?",
     );
@@ -498,9 +583,13 @@ export class KnowledgeGraphManager {
       deletions.map((deletion) => {
         const entityName = this.resolveEntityName(deletion.entityName) ?? deletion.entityName;
         const deletedObservations: string[] = [];
-        for (const observation of deletion.observations) {
-          if (deleteObservation.run(entityName, observation).changes > 0) {
-            deletedObservations.push(observation);
+        for (const requested of deletion.observations) {
+          const content = contentCandidates(requested).find(
+            (candidate) => findObservation.get(entityName, candidate) !== undefined,
+          );
+          if (content === undefined) continue;
+          if (deleteObservation.run(entityName, content).changes > 0) {
+            deletedObservations.push(content);
           }
         }
         return { entityName, deletedObservations };
@@ -548,11 +637,11 @@ export class KnowledgeGraphManager {
     });
   }
 
-  async readGraph(): Promise<KnowledgeGraph> {
+  async readGraph({ observationTimestamps = false }: ReadOptions = {}): Promise<KnowledgeGraph> {
     // Every entity is loaded, so no relation endpoint can be missing from
     // `entities`: read_graph has no frontier by construction.
     return {
-      entities: this.loadEntities(),
+      entities: this.loadEntities(undefined, observationTimestamps),
       relations: this.loadRelations(),
       neighbors: [],
     };
@@ -577,7 +666,10 @@ export class KnowledgeGraphManager {
   // queries the FTS5 trigram index (literal substring match, case-insensitive,
   // same semantics as the old LIKE scan but indexed); queries too short for
   // the trigram tokenizer (< 3 characters) fall back to a LIKE scan.
-  async searchNodes(query: string): Promise<KnowledgeGraph> {
+  async searchNodes(
+    query: string,
+    { observationTimestamps = false }: ReadOptions = {},
+  ): Promise<KnowledgeGraph> {
     const phrase = this.ftsPhrase(query);
     let rows: { name: string }[];
     if (phrase !== null) {
@@ -598,7 +690,10 @@ export class KnowledgeGraphManager {
     } else {
       rows = this.searchNodesLike(query);
     }
-    return this.graphForEntityNames(rows.map((row) => row.name));
+    return this.graphForEntityNames(
+      rows.map((row) => row.name),
+      observationTimestamps,
+    );
   }
 
   // LIKE scan fallback (the original search implementation), used for queries
@@ -629,7 +724,10 @@ export class KnowledgeGraphManager {
     return `"${query.replaceAll('"', '""')}"`;
   }
 
-  async openNodes(names: string[]): Promise<KnowledgeGraph> {
-    return this.graphForEntityNames(this.resolveEntityNames(names));
+  async openNodes(
+    names: string[],
+    { observationTimestamps = false }: ReadOptions = {},
+  ): Promise<KnowledgeGraph> {
+    return this.graphForEntityNames(this.resolveEntityNames(names), observationTimestamps);
   }
 }

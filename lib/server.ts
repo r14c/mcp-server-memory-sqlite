@@ -14,7 +14,13 @@ const EntitySchema = z.object({
   entityType: z.string().describe("The type of the entity"),
   observations: z
     .array(z.string())
-    .describe("An array of observation contents associated with the entity"),
+    .describe(
+      "An array of observation contents associated with the entity. Graph reads put a YAML " +
+        "frontmatter block with the observation's created and updated timestamps in front of the " +
+        "content (`---\\ncreated: <ISO-8601>\\nupdated: <ISO-8601>\\n---\\n`). A leading block " +
+        "is dropped on write — the body is what gets stored — so a serialized observation can be " +
+        "handed straight back.",
+    ),
 });
 
 const RelationSchema = z.object({
@@ -50,7 +56,7 @@ export function registerKnowledgeGraphResource(server: McpServer, manager: Knowl
       mimeType: "application/json",
     },
     async (uri) => {
-      const graph = await manager.readGraph();
+      const graph = await manager.readGraph({ observationTimestamps: true });
       return {
         contents: [
           {
@@ -112,6 +118,11 @@ export function buildServer(manager: KnowledgeGraphManager): McpServer {
   // relations touching them, and the far endpoints of those relations. The
   // server returns the full result and leaves the bound to the client, which
   // spills an oversized result to a file it hands back (see README).
+  //
+  // Reads ask for observationTimestamps, so each observation arrives behind a
+  // YAML frontmatter block (`---`, created, updated, `---`) and a caller can
+  // tell a stale fact from a fresh one. Writes drop such a block, so the two
+  // directions compose: a serialized observation can be written back as-is.
   const graphResponse = (graph: KnowledgeGraph) => ({
     content: [{ type: "text" as const, text: JSON.stringify(graph, null, 2) }],
     structuredContent: { ...graph },
@@ -263,7 +274,12 @@ export function buildServer(manager: KnowledgeGraphManager): McpServer {
         deletions: z.array(
           z.object({
             entityName: z.string().describe("The name of the entity containing the observations"),
-            observations: z.array(z.string()).describe("An array of observations to delete"),
+            observations: z
+              .array(z.string())
+              .describe(
+                "An array of observations to delete. A leading frontmatter block, as a graph " +
+                  "read returns it, is accepted and ignored.",
+              ),
           }),
         ),
       },
@@ -345,7 +361,12 @@ export function buildServer(manager: KnowledgeGraphManager): McpServer {
         updates: z.array(
           z.object({
             entityName: z.string().describe("The name of the entity holding the observation"),
-            match: z.string().describe("The exact current content of the observation to replace"),
+            match: z
+              .string()
+              .describe(
+                "The exact current content of the observation to replace. A leading frontmatter " +
+                  "block, as a graph read returns it, is accepted and ignored.",
+              ),
             replacement: z.string().describe("The new content"),
           }),
         ),
@@ -395,7 +416,7 @@ export function buildServer(manager: KnowledgeGraphManager): McpServer {
       },
     },
     async () => {
-      return graphResponse(await manager.readGraph());
+      return graphResponse(await manager.readGraph({ observationTimestamps: true }));
     },
   );
 
@@ -427,7 +448,7 @@ export function buildServer(manager: KnowledgeGraphManager): McpServer {
       },
     },
     async ({ query }) => {
-      return graphResponse(await manager.searchNodes(query));
+      return graphResponse(await manager.searchNodes(query, { observationTimestamps: true }));
     },
   );
 
@@ -455,7 +476,7 @@ export function buildServer(manager: KnowledgeGraphManager): McpServer {
       },
     },
     async ({ names }) => {
-      return graphResponse(await manager.openNodes(names));
+      return graphResponse(await manager.openNodes(names, { observationTimestamps: true }));
     },
   );
 

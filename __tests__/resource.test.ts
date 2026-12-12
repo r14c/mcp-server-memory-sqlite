@@ -49,6 +49,9 @@ describe("knowledge-graph resource", () => {
     expect(result.contents[0].mimeType).toBe("application/json");
     expect(JSON.parse(result.contents[0].text)).toEqual(fakeGraph);
     expect(manager.readGraph).toHaveBeenCalledOnce();
+    // The resource is a graph read like read_graph, so observations come back
+    // with their provenance prefix.
+    expect(manager.readGraph).toHaveBeenCalledWith({ observationTimestamps: true });
   });
 });
 
