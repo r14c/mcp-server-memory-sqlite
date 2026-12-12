@@ -25,17 +25,32 @@ function isConstraintViolation(error: unknown): boolean {
   return typeof errcode === "number" && (errcode & 0xff) === SQLITE_CONSTRAINT;
 }
 
-// A graph read serializes an observation as `<created> <updated> <content>`:
-// the database's provenance columns in front of the content, both ISO-8601 UTC
-// (migration 002 backfills rows that predate them, so they are never empty). A
-// reader can therefore tell a stale fact from a fresh one without a second
-// lookup. The stored content itself carries no prefix — the web UI edits it,
-// and the write verbs address it.
-const SERIALIZED_PREFIX =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z /;
+// A graph read serializes an observation as a YAML frontmatter block in front
+// of the content:
+//
+//   ---
+//   created: 2026-12-12T00:04:34.182Z
+//   updated: 2026-12-12T00:04:34.182Z
+//   ---
+//   <content>
+//
+// Both timestamps are ISO-8601 UTC (migration 002 backfills rows that predate
+// them, so they are never empty). A reader can therefore tell a stale fact from
+// a fresh one without a second lookup.
+//
+// The block is metadata this server owns — the timestamps are stamped on write
+// and never come from a caller — so the write verbs drop a leading block rather
+// than persist it, and the body is what goes into the row. It is recognized by
+// shape (our two keys, in order) and not by its values, so a client may hand
+// back the block it read, or an edited copy of it, and still get its body
+// stored. The stored content itself carries no header, which is what the web UI
+// edits and the write verbs address.
+const FRONTMATTER_BLOCK = new RegExp(
+  String.raw`^---\r?\n(?:created: [^\n]*\r?\n)(?:updated: [^\n]*\r?\n)---\r?\n`,
+);
 
-// The observation columns a graph read needs: the content plus the provenance
-// prefix serializeObservation puts in front of it.
+// The observation columns a graph read needs: the content plus the frontmatter
+// block serializeObservation puts in front of it.
 type ObservationRow = {
   entityName: string;
   content: string;
@@ -44,16 +59,21 @@ type ObservationRow = {
 };
 
 function serializeObservation(row: ObservationRow): string {
-  return `${row.created_at} ${row.updated_at} ${row.content}`;
+  return `---\ncreated: ${row.created_at}\nupdated: ${row.updated_at}\n---\n${row.content}`;
 }
 
-// The write verbs match on exact content, but a value copied out of a graph
-// read carries the serialized prefix. Candidates are ordered so the value as
-// given is tried first: stored text that happens to begin with an ISO pair is
-// matched literally, and only a value that matches nothing is retried with the
-// prefix removed.
+// The inverse of serializeObservation, applied wherever content is written.
+function stripFrontmatter(content: string): string {
+  return content.replace(FRONTMATTER_BLOCK, "");
+}
+
+// The write verbs match on exact content, but a match copied out of a graph
+// read carries the frontmatter block. Candidates are ordered so the value as
+// given is tried first: a row whose content itself begins with such a block
+// (written before the verbs dropped one) stays addressable, and only a value
+// that matches nothing is retried with the block removed.
 function contentCandidates(value: string): string[] {
-  const stripped = value.replace(SERIALIZED_PREFIX, "");
+  const stripped = stripFrontmatter(value);
   return stripped === value ? [value] : [value, stripped];
 }
 
@@ -373,9 +393,21 @@ export class KnowledgeGraphManager {
           insertEntity.run(entity.name, entity.entityType, now, now, source, session).changes > 0
         ) {
           for (const observation of entity.observations) {
-            insertObservation.run(entity.name, observation, now, now, source, session);
+            insertObservation.run(
+              entity.name,
+              stripFrontmatter(observation),
+              now,
+              now,
+              source,
+              session,
+            );
           }
-          newEntities.push(entity);
+          // Echo what was stored, so a caller that passed a serialized
+          // observation sees the body that landed.
+          newEntities.push({
+            ...entity,
+            observations: entity.observations.map(stripFrontmatter),
+          });
         }
       }
       return newEntities;
@@ -436,8 +468,9 @@ export class KnowledgeGraphManager {
         const now = this.now();
         const addedObservations: string[] = [];
         for (const content of o.contents) {
-          if (insertObservation.run(entityName, content, now, now, source, session).changes > 0) {
-            addedObservations.push(content);
+          const body = stripFrontmatter(content);
+          if (insertObservation.run(entityName, body, now, now, source, session).changes > 0) {
+            addedObservations.push(body);
           }
         }
         return { entityName, addedObservations };
@@ -469,31 +502,27 @@ export class KnowledgeGraphManager {
           throw new Error(`Entity with name ${update.entityName} not found`);
         }
         // The match is resolved to stored content through contentCandidates: a
-        // value copied out of a graph read carries the `<created> <updated> `
-        // prefix, which is not part of what is stored.
+        // value copied out of a graph read carries the frontmatter block, which
+        // is not part of what is stored.
         const match = contentCandidates(update.match).find(
           (candidate) => findObservation.get(entityName, candidate) !== undefined,
         );
         if (match === undefined) {
           throw new Error(`Observation not found on ${entityName}: ${update.match}`);
         }
+        // A serialized observation handed in as the new text persists as its
+        // body, like every other write.
+        const replacement = stripFrontmatter(update.replacement);
         // Replacing text with itself is not an edit: the UPDATE would match,
         // report changes=1, and bump updated_at for content that never changed.
         // It is also the one collision the UPDATE cannot detect, since it
         // targets the row it is replacing.
-        if (update.replacement === match) {
-          throw new Error(
-            `Observation on ${entityName} already has that content: ${update.replacement}`,
-          );
+        if (replacement === match) {
+          throw new Error(`Observation on ${entityName} already has that content: ${replacement}`);
         }
         let changes: number | bigint;
         try {
-          changes = updateObservation.run(
-            update.replacement,
-            this.now(),
-            entityName,
-            match,
-          ).changes;
+          changes = updateObservation.run(replacement, this.now(), entityName, match).changes;
         } catch (error) {
           // A constraint violation here can only be the replacement colliding
           // with an existing observation: content is half the primary key, and
@@ -501,14 +530,14 @@ export class KnowledgeGraphManager {
           // future schema problem) keeps its own error instead of being
           // relabeled as a collision.
           if (!isConstraintViolation(error)) throw error;
-          throw new Error(`Observation already exists on ${entityName}: ${update.replacement}`, {
+          throw new Error(`Observation already exists on ${entityName}: ${replacement}`, {
             cause: error,
           });
         }
         if (changes === 0) {
           throw new Error(`Observation not found on ${entityName}: ${update.match}`);
         }
-        return { entityName, updatedObservations: [update.replacement] };
+        return { entityName, updatedObservations: [replacement] };
       });
     });
   }

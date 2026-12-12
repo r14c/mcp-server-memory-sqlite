@@ -1086,7 +1086,7 @@ describe("KnowledgeGraphManager", () => {
         { name: "Alice", entityType: "person", observations: ["works at Acme Corp"] },
       ]);
       const row = observationRow("works at Acme Corp");
-      const serialized = `${row.created_at} ${row.updated_at} works at Acme Corp`;
+      const serialized = `---\ncreated: ${row.created_at}\nupdated: ${row.updated_at}\n---\nworks at Acme Corp`;
 
       const reads = [
         await manager.readGraph({ observationTimestamps: true }),
@@ -1126,7 +1126,9 @@ describe("KnowledgeGraphManager", () => {
       const [serialized] = (await manager.openNodes(["Alice"], { observationTimestamps: true }))
         .entities[0].observations;
 
-      expect(serialized).toBe(`${row.created_at} ${row.updated_at} status: DONE`);
+      expect(serialized).toBe(
+        `---\ncreated: ${row.created_at}\nupdated: ${row.updated_at}\n---\nstatus: DONE`,
+      );
       expect(row.updated_at).not.toBe(row.created_at);
     });
 
@@ -1166,20 +1168,96 @@ describe("KnowledgeGraphManager", () => {
       expect((await manager.readGraph()).entities[0].observations).toEqual(["likes coffee"]);
     });
 
-    it("matches stored text that already begins with two ISO timestamps literally", async () => {
-      // The value as given is tried before its prefix-stripped form, so text
-      // that looks like a serialized observation is still addressable.
-      const literal = "2026-01-01T00:00:00.000Z 2026-01-01T00:00:00.000Z pasted verbatim";
+    it("round-trips a multi-line observation whose body contains header-like lines", async () => {
+      // Only the block serializeObservation wrote is stripped, so a body that
+      // repeats `---` and `created:` stays part of the content.
+      const content = "runs the build\n---\ncreated: not a header";
       await manager.createEntities([
-        { name: "Alice", entityType: "person", observations: ["pasted verbatim", literal] },
+        { name: "Alice", entityType: "person", observations: [content] },
       ]);
+      const [serialized] = (await manager.openNodes(["Alice"], { observationTimestamps: true }))
+        .entities[0].observations;
+
+      expect(serialized.endsWith(`\n---\n${content}`)).toBe(true);
+      await manager.updateObservations([
+        { entityName: "Alice", match: serialized, replacement: "rewritten" },
+      ]);
+      expect((await manager.readGraph()).entities[0].observations).toEqual(["rewritten"]);
+    });
+
+    it("still addresses a row whose stored content begins with a block", async () => {
+      // Rows written before the verbs dropped a leading block keep one in
+      // their content, so the as-given candidate is tried before the stripped
+      // one and such a row stays deletable.
+      const block =
+        "---\ncreated: 2026-01-01T00:00:00.000Z\nupdated: 2026-01-01T00:00:00.000Z\n---\npasted verbatim";
+      await manager.createEntities([{ name: "Alice", entityType: "person", observations: [] }]);
+      const db = new DatabaseSync(testFilePath);
+      db.prepare(
+        "INSERT INTO observations (entityName, content, created_at, updated_at) VALUES (?, ?, ?, ?)",
+      ).run("Alice", block, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+      db.close();
 
       const results = await manager.deleteObservations([
-        { entityName: "Alice", observations: [literal] },
+        { entityName: "Alice", observations: [block] },
       ]);
 
-      expect(results).toEqual([{ entityName: "Alice", deletedObservations: [literal] }]);
-      expect((await manager.readGraph()).entities[0].observations).toEqual(["pasted verbatim"]);
+      expect(results).toEqual([{ entityName: "Alice", deletedObservations: [block] }]);
+      expect((await manager.readGraph()).entities[0].observations).toEqual([]);
+    });
+
+    it("drops a leading block on create, adding the body only", async () => {
+      const serialized =
+        "---\ncreated: 2026-01-01T00:00:00.000Z\nupdated: 2026-01-01T00:00:00.000Z\n---\nPrefers morning meetings";
+
+      const created = await manager.createEntities([
+        { name: "Alice", entityType: "person", observations: [serialized] },
+      ]);
+
+      expect(created[0].observations).toEqual(["Prefers morning meetings"]);
+      expect((await manager.readGraph()).entities[0].observations).toEqual([
+        "Prefers morning meetings",
+      ]);
+    });
+
+    it("drops a leading block on add, storing the body", async () => {
+      await manager.createEntities([{ name: "Alice", entityType: "person", observations: [] }]);
+      const serialized =
+        "---\ncreated: 2026-01-01T00:00:00.000Z\nupdated: 2026-01-01T00:00:00.000Z\n---\nlikes coffee";
+
+      const results = await manager.addObservations([
+        { entityName: "Alice", contents: [serialized] },
+      ]);
+
+      expect(results).toEqual([{ entityName: "Alice", addedObservations: ["likes coffee"] }]);
+      expect((await manager.readGraph()).entities[0].observations).toEqual(["likes coffee"]);
+    });
+
+    it("drops a leading block on an update replacement, storing the body", async () => {
+      await manager.createEntities([
+        { name: "Alice", entityType: "person", observations: ["status: TODO"] },
+      ]);
+      const replacement =
+        "---\ncreated: 2026-01-01T00:00:00.000Z\nupdated: 2026-01-01T00:00:00.000Z\n---\nstatus: DONE";
+
+      const results = await manager.updateObservations([
+        { entityName: "Alice", match: "status: TODO", replacement },
+      ]);
+
+      expect(results).toEqual([{ entityName: "Alice", updatedObservations: ["status: DONE"] }]);
+      expect((await manager.readGraph()).entities[0].observations).toEqual(["status: DONE"]);
+    });
+
+    it("keeps a block that is not the one a read writes", async () => {
+      // Only our own two keys describe managed metadata; any other frontmatter
+      // is the caller's content and is stored as given.
+      const content = "---\ntitle: meeting notes\n---\nPrefers morning meetings";
+
+      await manager.createEntities([
+        { name: "Alice", entityType: "person", observations: [content] },
+      ]);
+
+      expect((await manager.readGraph()).entities[0].observations).toEqual([content]);
     });
   });
 

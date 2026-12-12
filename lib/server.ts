@@ -15,9 +15,11 @@ const EntitySchema = z.object({
   observations: z
     .array(z.string())
     .describe(
-      "An array of observation contents associated with the entity. Writes store the content bare; " +
-        "graph reads return each observation prefixed with its created and updated timestamps " +
-        "(ISO-8601, `<created> <updated> <content>`).",
+      "An array of observation contents associated with the entity. Graph reads put a YAML " +
+        "frontmatter block with the observation's created and updated timestamps in front of the " +
+        "content (`---\\ncreated: <ISO-8601>\\nupdated: <ISO-8601>\\n---\\n`). A leading block " +
+        "is dropped on write — the body is what gets stored — so a serialized observation can be " +
+        "handed straight back.",
     ),
 });
 
@@ -117,10 +119,10 @@ export function buildServer(manager: KnowledgeGraphManager): McpServer {
   // server returns the full result and leaves the bound to the client, which
   // spills an oversized result to a file it hands back (see README).
   //
-  // Reads ask for observationTimestamps, so each observation arrives as
-  // `<created> <updated> <content>` and a caller can tell a stale fact from a
-  // fresh one; the write verbs take the bare content and also accept the
-  // serialized form back.
+  // Reads ask for observationTimestamps, so each observation arrives behind a
+  // YAML frontmatter block (`---`, created, updated, `---`) and a caller can
+  // tell a stale fact from a fresh one. Writes drop such a block, so the two
+  // directions compose: a serialized observation can be written back as-is.
   const graphResponse = (graph: KnowledgeGraph) => ({
     content: [{ type: "text" as const, text: JSON.stringify(graph, null, 2) }],
     structuredContent: { ...graph },
@@ -275,8 +277,8 @@ export function buildServer(manager: KnowledgeGraphManager): McpServer {
             observations: z
               .array(z.string())
               .describe(
-                "An array of observations to delete. The `<created> <updated> ` prefix a graph read " +
-                  "puts in front of one is accepted and ignored.",
+                "An array of observations to delete. A leading frontmatter block, as a graph " +
+                  "read returns it, is accepted and ignored.",
               ),
           }),
         ),
@@ -362,8 +364,8 @@ export function buildServer(manager: KnowledgeGraphManager): McpServer {
             match: z
               .string()
               .describe(
-                "The exact current content of the observation to replace. The `<created> <updated> ` " +
-                  "prefix a graph read puts in front of it is accepted and ignored.",
+                "The exact current content of the observation to replace. A leading frontmatter " +
+                  "block, as a graph read returns it, is accepted and ignored.",
               ),
             replacement: z.string().describe("The new content"),
           }),
